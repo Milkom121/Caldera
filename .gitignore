@@ -1,0 +1,43 @@
+# Dati e configurazione del motore
+.env
+.env.*
+*.key
+*.pem
+*.pfx
+*.token
+chat*.json*
+studio-*.json*
+*.jsonl
+*.db*
+*.sqlite*
+*.log
+*.bak
+*.tmp
+models/
+*.basalt
+*.gguf
+*.safetensors
+*.bin
+WebView2/
+OpenCode/
+Progetti Caldera/
+
+# Dipendenze e artefatti locali
+.venv/
+__pycache__/
+*.py[cod]
+node_modules/
+agents-v1/
+dsh-*/
+build/
+dist/
+*.exe
+*.dll
+*.pdb
+*.zip
+*.nupkg
+.vs/
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini

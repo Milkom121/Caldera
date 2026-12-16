@@ -1,0 +1,1 @@
+{"name":"caldera-agents","version":"1.0.0","private":true,"dependencies":{"@earendil-works/pi-coding-agent":"1.10.0","@qwen-code/qwen-code":"0.30.3"}}
