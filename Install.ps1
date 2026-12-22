@@ -44,14 +44,16 @@ function Expand-VerifiedPackage($Name, $Url, $Sha) {
     [IO.Compression.ZipFile]::ExtractToDirectory($file, (Join-Path $temp "$Name.dir"))
 }
 try {
-    Expand-VerifiedPackage 'basalt-v0.7.3.zip' 'https://github.com/jesdga95/basalt/releases/download/v0.7.3/basalt-v0.7.3-windows-x64.zip' '7da2e73c36262bec8d7d320eea5ac13eb8257989ff031332bd4975535ab11fbb'
+    Expand-VerifiedPackage 'basalt-v0.10.0.zip' 'https://github.com/jesdga95/basalt/releases/download/v0.10.0/basalt-v0.10.0-windows-x64.zip' '4b73a23ae413702caa71bf60c27fcbc089a5cdb1756b135b4dc9d1ab848a19b6'
     Expand-VerifiedPackage 'webview2-1.0.4402.50.zip' 'https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.4402.50/microsoft.web.webview2.1.0.4402.50.nupkg' 'ce932a5fc2e49a050839434eec3d31f8ff0b7cb8e2ffcc79cb541b256f4b1f2b'
     $wv = "$temp\webview2-1.0.4402.50.zip.dir"
-    $runtime = "$temp\basalt-v0.7.3.zip.dir\basalt-v0.7.3-windows-x64"
+    $runtime = "$temp\basalt-v0.10.0.zip.dir\basalt-v0.10.0-windows-x64"
     $dest = [IO.Directory]::CreateDirectory("$temp\Caldera").FullName
     Copy-Item -LiteralPath "$wv\lib\net462\Microsoft.Web.WebView2.Core.dll","$wv\lib\net462\Microsoft.Web.WebView2.WinForms.dll","$wv\runtimes\win-x64\native\WebView2Loader.dll","$wv\LICENSE.txt","$wv\NOTICE.txt" -Destination $dest
     & $csc /nologo /target:winexe /platform:x64 /codepage:65001 "/win32icon:$base\desktop\Caldera.ico" "/win32manifest:$base\desktop\Caldera.manifest" "/out:$dest\Caldera.exe" /reference:System.Drawing.dll /reference:System.Windows.Forms.dll "/reference:$dest\Microsoft.Web.WebView2.Core.dll" "/reference:$dest\Microsoft.Web.WebView2.WinForms.dll" "$base\desktop\Caldera.cs"
     if ($LASTEXITCODE) { throw 'Compilazione di Caldera non riuscita.' }
+    & py.exe -3.12 -c "import pathlib,tomllib,sys; p=pathlib.Path(sys.argv[1]); (p/'requirements.txt').write_text(chr(10).join(tomllib.loads((p/'pyproject.toml').read_text('utf8'))['project']['dependencies']),encoding='utf8')" $runtime
+    if ($LASTEXITCODE) { throw 'Lettura delle dipendenze di Basalt non riuscita.' }
     & py.exe -3.12 -m pip install --disable-pip-version-check --only-binary=:all: --target "$temp\packages" -r "$runtime\requirements.txt"
     if ($LASTEXITCODE) { throw 'Installazione delle dipendenze Python non riuscita.' }
     Copy-Item -Path "$base\app\*.py","$base\app\chat-it.html" -Destination $runtime
@@ -62,6 +64,13 @@ try {
     if ($model.Name -match '^qwen3\.8-27b') { $entry['spec']=0; $entry['max-context']=8192; $entry['vram-reserve-mib']=512 }
     if ($model.Name -match '^qwen(4|3\.8-fn)') { $entry['ple-io']='direct' }
     if ($model.Name -notmatch '^(ernie|gemma-4-12b)') { $entry['vision']='dynamic' }
+    if ($model.Name -match '(nemochonk|mistral[-_. ]?5[-_. ]?nano)') {
+        $entry['vision']='off'
+        $entry['spec']=0
+        $entry['ram-reserve-mib']=8192
+        $entry['expert-cache']=280
+        $entry['vram-reserve-mib']=1024
+    }
     $config = [ordered]@{version=2;server=@{host='127.0.0.1';port=8088;lazy=$true};models=@($entry)}
     [IO.File]::WriteAllText("$runtime\chat.json", ($config | ConvertTo-Json -Depth 6))
     New-Item -ItemType Directory -Path $engine | Out-Null

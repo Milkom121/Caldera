@@ -31,7 +31,7 @@ def versions(force):
         cache=DATA/'versions.json'
         prev=read(cache,{})
         now=int(time.time())
-        if not force and prev.get("schema")==4 and 0<=now-prev.get('at',0)<(3600 if prev.get('errors') else 86400):return prev
+        if not force and prev.get("schema")==5 and 0<=now-prev.get('at',0)<(3600 if prev.get('errors') else 86400):return prev
         installed=max([p.stem for p in (ROOT/'docs/changelog').glob('*.md') if number(p.stem)],key=number,default='?')
         ov=read(BIN.parent.parent/'package.json',{}).get('version','?') if BIN.is_file() else '?'
         defs=[
@@ -57,7 +57,7 @@ def versions(force):
             except Exception:pass
             return row
         with concurrent.futures.ThreadPoolExecutor(3) as pool:rows=list(pool.map(one,defs))
-        val=dict(schema=4,at=now,rows=rows,errors=any(not r['latest'] for r in rows))
+        val=dict(schema=5,at=now,rows=rows,errors=any(not r['latest'] for r in rows))
         save(cache,val)
         return val
 

@@ -4,6 +4,7 @@ import socket, subprocess, threading, time, urllib.request, urllib.error
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import psutil
+import caldera_tuning
 
 ROOT=Path(__file__).resolve().parent
 MODELS=ROOT/'models'
@@ -103,6 +104,8 @@ def fit(p,hw):
     r=hw['ram']/G
     if not v: return 'maybe','GPU non rilevata. Verifica il driver NVIDIA.'
     if hw['cap'] not in ('12.0','12.1'): return 'no','La versione installata richiede una GPU Blackwell compatibile.'
+    if mistral(n):
+        return 'maybe','Mistral 5 Nano · profilo testo da 16k. Usa RAM e SSD oltre alla GPU. Con poca memoria libera le risposte possono rallentare.'
     if 'qwen3.6' in n and v<22: return 'no','Servono 21,1 GiB di sola VRAM per i pesi. Non usa la RAM per gli esperti.'
     if 'gemma-4-31b' in n and v<24: return 'no','I pesi del 31B non entrano nella VRAM disponibile su questa scheda.'
     if 'qwen3.8-27b' in n and v<18:
@@ -126,7 +129,7 @@ def part(p): return MODELS/('.hf-'+p['sha']+'.part')
 def config(): return json.loads(CONF.read_text('utf-8-sig'))
 def catalog(rows=None):
     hw=hardware()
-    existing={Path(m['model']).name:m.get('alias') for m in config()['models']}
+    existing={model_path(m):m.get('alias') for m in config()['models'] if model_path(m) not in disabled()}
     values=[]
     for p in (rows if rows is not None else list(PACKS.values())):
         dst=MODELS/p['file']
@@ -139,27 +142,121 @@ def catalog(rows=None):
         state='new'
         if dst.exists():
             if dst.stat().st_size!=p['size']: state='conflict'
-            elif p['file'] in existing: state='installed'
+            elif dst in existing: state='installed'
             else: state='verify'
         elif done: state='partial'
-        values.append(dict(p,level=level,why=why,state=state,alias=existing.get(p['file']),done=done,
+        values.append(dict(p,level=level,why=why,state=state,alias=existing.get(dst),done=done,
             missing=max(0,p['size']-done+RESERVE-hw['disk']) if state in ('new','partial') else 0))
     return dict(hw=hw,rows=values,updated=int(CACHE.stat().st_mtime) if CACHE.exists() else 0)
 
-def register(p):
-    from serve import server
-    old=CONF.read_bytes()
-    cfg=json.loads(old)
-    if any(Path(m['model']).name==p['file'] for m in cfg['models']): return
-    alias=Path(p['file']).stem
-    if any(m.get('alias','').lower()==alias.lower() for m in cfg['models']): raise ValueError('Nome già configurato.')
+def mistral(name):
+    return bool(re.search(r'(nemochonk|mistral[-_. ]?5[-_. ]?nano)',name,re.I))
+
+def default_entry(filename):
+    alias=Path(filename).stem
     n=alias.lower()
-    entry={'alias':alias,'model':'models/'+p['file'],'gpu':'0','max-context':16384,'idle-unload':600,'fit-max-tokens':True}
+    entry={'alias':alias,'model':'models/'+filename,'gpu':'0','max-context':16384,'idle-unload':600,'fit-max-tokens':True}
     if 'gemma' in n: entry['kv']='fp8'
     elif n.startswith(('qwen','inkling')): entry['kv']='int8'
     if 'qwen3.8-27b' in n: entry.update({'spec':0,'max-context':8192,'vram-reserve-mib':512})
     if n.startswith(('qwen4','qwen3.8-fn')): entry['ple-io']='direct'
     if not n.startswith(('ernie','gemma-4-12b')): entry['vision']='dynamic'
+    if mistral(n):
+        # Conservative fallback for 95B packs. The automatic policy runs at each actual load.
+        entry.update({'vision':'off','spec':0,'expert-cache':280,'ram-reserve-mib':8192,'vram-reserve-mib':1024})
+    return entry
+
+def model_path(entry):
+    return Path(os.path.abspath(ROOT/entry['model']))
+
+def disabled():
+    path=ROOT/'studio-disabled.json'
+    if not path.exists():return set()
+    return {Path(x) for x in json.loads(path.read_text('utf8'))}
+
+def startup_config():
+    cfg=config()
+    hidden=disabled()
+    kept=[m for m in cfg['models'] if model_path(m).is_file() and model_path(m) not in hidden]
+    if len(kept)==len(cfg['models']):return CONF
+    if not kept:
+        kept=[m for m in cfg['models'] if model_path(m).is_file()][:1]
+        if not kept:raise ValueError('Nessun file configurato trovato. Ripristina almeno un modello nella cartella originale.')
+        set_enabled(model_path(kept[0]),True)
+    cfg['models']=kept
+    runtime=ROOT/'chat.runtime.json'
+    write_file(runtime,json.dumps(cfg,indent=2).encode())
+    return runtime
+
+def set_enabled(path,enabled):
+    paths={model_path(m) for m in config()['models']}
+    if path not in paths:raise ValueError('Profilo non trovato.')
+    hidden=disabled()
+    if enabled:hidden.discard(path)
+    else:
+        hidden.add(path)
+        if not any(f.is_file() for f in paths-hidden):raise ValueError('Mantieni almeno un modello attivo.')
+    write_file(ROOT/'studio-disabled.json',json.dumps(sorted(map(str,hidden))).encode())
+
+def library():
+    profiles={}
+    for m in config()['models']:profiles.setdefault(model_path(m),[]).append(m)
+    hidden=disabled()
+    packs=list(PACKS.values())
+    paths=set(profiles)
+    paths.update(f for f in MODELS.iterdir() if f.is_file() and f.suffix.lower() in ('.basalt','.part'))
+    rows=[]
+    for f in sorted(paths,key=lambda f:f.name.casefold()):
+        try:size=f.stat().st_size if f.is_file() else None
+        except OSError:size=None
+        partial=f.suffix.lower()=='.part'
+        pack=next((p for p in packs if (part(p) if partial else MODELS/p['file'])==f),None)
+        entries=profiles.get(f,[])
+        safe=f.parent==MODELS and not f.is_symlink() and f.is_file() and f.resolve().parent==MODELS.resolve()
+        mismatch=bool(pack and not entries and not partial and size!=pack['size'])
+        rows.append(dict(key=hashlib.sha256(str(f).encode()).hexdigest(),path=str(f),file=pack['file'] if partial and pack else f.name,
+            size=size,partial=partial,disabled=f in hidden,tuning=caldera_tuning.status(f) if entries else None,
+            profiles=[dict(alias=m.get('alias') or f.stem,
+            context=m.get('max-context'),vision=m.get('vision','off')!='off') for m in entries],
+            sha=pack['sha'] if pack else None,total=pack['size'] if pack else None,mismatch=mismatch,
+            canAdd=bool(safe and size and not partial and not mismatch and not entries and
+                (pack or re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,160}\.basalt',f.name,re.I)))))
+    return dict(rows=rows,folder=str(MODELS),free=shutil.disk_usage(MODELS).free,job=dict(JOB))
+
+def manage(action,key):
+    with LOCK:
+        data=library()
+        if action=='library':return data
+        row=next((r for r in data['rows'] if r['key']==key),None)
+        if action=='folder':
+            if not key:os.startfile(str(MODELS))
+            elif row and row['size'] is not None:
+                subprocess.Popen([str(Path(os.environ['WINDIR'])/'explorer.exe'),'/select,',row['path']])
+            else:raise ValueError('File non trovato.')
+            return {}
+        if not row:raise ValueError('Elenco cambiato. Aggiorna la libreria.')
+        if JOB.get('active'):raise ValueError('Attendi il completamento del trasferimento.')
+        if action=='addLocal':
+            if not row['canAdd']:raise ValueError('Il file non può essere aggiunto.')
+            if row['sha']:transfer('download',row['sha'])
+            else:register({'file':row['file']})
+        elif action in ('enable','disable'):
+            set_enabled(Path(row['path']),action=='enable')
+        elif action in ('tuneAuto','tuneOriginal'):
+            if not row['profiles']:raise ValueError('Profilo non trovato.')
+            caldera_tuning.set_auto(row['path'],action=='tuneAuto')
+        return library()
+
+def register(p):
+    from serve import server
+    old=CONF.read_bytes()
+    cfg=json.loads(old)
+    path=MODELS/p['file']
+    if any(model_path(m)==path for m in cfg['models']):
+        if path in disabled():set_enabled(path,True)
+        return
+    entry=default_entry(p['file'])
+    if any(m.get('alias','').casefold()==entry['alias'].casefold() for m in cfg['models']):raise ValueError('Nome già configurato.')
     cfg['models'].append(entry)
     test=ROOT/'chat.studio-check.json'
     try:
@@ -232,7 +329,11 @@ def worker(p):
         register(p)
         progress(phase='Pronto',info='Verificato. Scegli “Spegni Caldera”, chiudi la finestra e riapri Caldera per usare il modello.')
     except InterruptedError: progress(phase='In pausa',info='Puoi riprendere dal catalogo.')
-    except (Exception,SystemExit) as exc: progress(phase='Errore',info=str(exc)[:360])
+    except (Exception,SystemExit) as exc:
+        msg=str(exc)
+        if 'no dialect for architecture' in msg:
+            msg='Il motore non supporta questa architettura. Aggiorna Basalt e riprova dalla libreria. Il file è stato conservato. '+msg
+        progress(phase='Errore',info=msg[:430])
     finally: progress(active=False)
 
 def transfer(action,key):
@@ -372,7 +473,8 @@ def handle(h):
     try:
         data=json.loads(h._body(4096))
         action=data.get('action')
-        if action=='hfSearch':result={'rows':search_hub(data.get('query',''))}
+        if action in ('library','folder','enable','disable','addLocal','tuneAuto','tuneOriginal'):result=manage(action,data.get('key'))
+        elif action=='hfSearch':result={'rows':search_hub(data.get('query',''))}
         elif action=='hfRepo':result=browse_repo(data.get('repo',''))
         elif action in ('catalog','refresh'):
             failed=refresh() if action=='refresh' else []
@@ -383,7 +485,7 @@ def handle(h):
         elif action in ('settings','start','stop','rotate','key','test'): result=settings(action,data)
         else: raise ValueError('Comando non valido.')
         code=200
-    except Exception as exc:
+    except (Exception,SystemExit) as exc:
         code=400
         result={'error':{'message':str(exc)[:280]}}
     raw=json.dumps(result).encode()

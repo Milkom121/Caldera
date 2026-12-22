@@ -4,15 +4,49 @@
 
 ## Cosa puoi fare
 
-- **Chat** usa direttamente il modello selezionato. Per le ricerche web puoi attivare OpenCode.
+- **Chat** usa direttamente il modello selezionato. Premi **Carica modello** vicino al selettore per prepararlo prima di scrivere, oppure invia il primo messaggio per avviarlo. Quando è in memoria, lo stesso pulsante permette di liberarla. Per le ricerche web puoi attivare OpenCode.
 - **Codice** apre una cartella di progetto e collega al modello locale uno degli agenti installati. La qualità delle chiamate agli strumenti dipende dal modello.
-- **Modelli** cerca su Hugging Face, anche nei repository della community. Il catalogo stima la compatibilità con RAM, VRAM e spazio su disco. Puoi scaricare i pacchetti compatibili in formato `.basalt`. I file GGUF non sono direttamente utilizzabili.
+- **I miei modelli** elenca i pacchetti locali, i file mancanti e i download parziali. Puoi caricare un modello, liberare la memoria, sceglierlo per la chat e aprirne la posizione su disco. Disattivare un profilo conserva il file e le sue impostazioni. Dopo aver attivato o disattivato un modello usa **Spegni Caldera**, chiudi la finestra e riapri da Start.
+- **Ottimizzazione automatica** si può disattivare per singolo file da **I miei modelli**. La scelta vale dal prossimo caricamento. Se il modello è già in memoria, liberala e ricaricalo. Le preferenze restano in `studio-tuning.json`, separate da `chat.json`.
+
+Al caricamento Caldera legge i metadati del modello e misura RAM, VRAM e carico della CPU. Per Qwen4‑35B, Flash‑Next e Mistral 5 Nano (incluso NemoChonk) affida al motore il dimensionamento della cache degli esperti, regola i margini di memoria e sceglie quando usare la decodifica speculativa. Su Mistral 5 con memoria limitata evita la decodifica speculativa e può ridurre i thread quando la CPU è già impegnata. La libreria mostra i valori comunicati dal motore al caricamento. Le quantità relative agli esperti escludono gli altri pesi e la cache della conversazione.
+
+Le scelte seguono regole locali. Il caricamento non esegue benchmark e conserva il contesto configurato. Per altri modelli con esperti Caldera regola soltanto le riserve assenti. I modelli densi, le configurazioni multi-GPU e i profili con posizionamento manuale degli esperti restano affidati al motore. Se il motore rifiuta i parametri automatici in avvio, Caldera riprova con il profilo originale dopo la chiusura del processo. Per Mistral 5 controlla anche lo spazio per la prima allocazione della cache quando il motore lo indica nel log.
+- **Hugging Face** cerca su Hugging Face, anche nei repository della community. Il catalogo stima la compatibilità con RAM, VRAM e spazio su disco. Puoi scaricare i pacchetti compatibili in formato `.basalt`. I file GGUF non sono direttamente utilizzabili.
 - **Server** offre un endpoint aggiuntivo con chiave di accesso per le applicazioni esterne. Puoi scegliere indirizzo, porta e modello.
 - **Aggiornamenti** confronta le versioni dei componenti esterni con quelle disponibili online. L’installazione degli aggiornamenti resta manuale.
 
+### Configurazione dalla chat
+
+Scrivi la richiesta in **Chat** oppure scegli **Configura Caldera con me** in una nuova conversazione. Puoi chiedere «Quali funzioni ha questo software?», «Quanta memoria ho libera?» o «Imposta il ragionamento breve e scegli Claude Code come agente per Codice».
+
+Per le domande sull’app, la Chat aggiunge alla guida locale una fotografia delle risorse disponibili, dei modelli, degli agenti, della dettatura e del server API. La lettura avviene prima della generazione, quindi la memoria libera può cambiare durante il caricamento. Il riepilogo esclude chiavi API, percorsi locali, nomi dei microfoni e vocabolario personale.
+
+Il modello può proporre la selezione del modello per Chat o Codice, il livello di ragionamento, l’agente, l’apertura di Chat web, l’ottimizzazione di un modello e le preferenze di dettatura (modello, dispositivo, qualità e lingua). La scheda confronta i valori precedenti e quelli proposti. Controllala, poi premi **Applica modifiche** oppure **Annulla**. La conferma vale solo per la proposta corrente. Se un passaggio fallisce, controlla il riepilogo delle modifiche già applicate. Una proposta salvata in cronologia non può essere eseguita riaprendola.
+
+Le proposte richiedono un messaggio di testo senza allegati e un modello in grado di produrre output strutturato. Il riconoscimento delle richieste è ottimizzato per l’italiano. Nella chat normale i modelli restano locali. Per la ricerca web si apre una sessione separata di OpenCode con autorizzazioni per ogni ricerca o lettura di pagina. Server, chiavi, comandi di sistema, download e aggiornamenti si gestiscono dai rispettivi pannelli.
+
+### Dettatura con Whisper4Windows
+
+Selezionando un modello in **Impostazioni → Dettatura**, Caldera chiede subito al servizio condiviso di rilasciare quello precedente e caricare la nuova scelta. Salva il modello in Caldera dopo la conferma del servizio. **Salva** applica anche le altre preferenze. La voce **In memoria** segue il modello effettivamente attivo, che può cambiare anche da Whisper4Windows. Il predefinito dell’app Windows è indipendente.
+
+Se il servizio Whisper4Windows supporta Cohere Transcribe 2 e trova il file locale verificato `models/cohere/cohere-transcribe-2.0-Q4_K_M.gguf`, **Impostazioni → Dettatura** permette di selezionarlo. Il modello lavora su CPU, con punteggiatura integrata e trascrizione letterale. Il catalogo degli aggiornamenti automatici delle revisioni riguarda solo i modelli Whisper.
+
+Il microfono accanto a Invio funziona in Chat e Codice. Attendi **In ascolto**, detta e scegli **Termina e trascrivi** oppure premi Invio. Esc annulla. La trascrizione viene inserita nella bozza nel punto in cui si trova il cursore. Puoi correggerla prima di inviarla.
+
+In **Impostazioni → Dettatura** scegli il modello, la lingua, la qualità e il microfono. Il vocabolario suggerisce parole al modello e sostituisce le istruzioni per la punteggiatura avanzata. La modalità automatica considera la VRAM disponibile e il modello già in memoria. Le preferenze di Caldera si salvano separatamente. Per dettare in inglese usa il rilevamento automatico. Per tradurre in inglese scegli un modello diverso da Turbo.
+
+In **Aggiornamenti → Modelli di dettatura** puoi scaricare o aggiornare sette modelli multilingue di faster-whisper. Caldera controlla ogni giorno le revisioni su Hugging Face e permette un controllo manuale. Scarica i file solo dopo conferma e ne verifica dimensioni e hash prima di attivare la nuova revisione nella cache condivisa con Whisper4Windows. Quella precedente resta sul disco. Un modello già caricato usa la nuova revisione al successivo caricamento. Il controllo invia a Hugging Face gli identificativi dei sette repository, senza audio o trascrizioni.
+
+Serve Whisper4Windows con il servizio locale su 127.0.0.1, porta 8000. Caldera può avviare il backend installato nella cartella utente standard. Il servizio è condiviso con Whisper4Windows e gestisce una registrazione alla volta. Il limite per ciascuna dettatura in Caldera è di dieci minuti. Whisper4Windows può scrivere estratti del testo nei propri log locali.
+
+### Ragionamento in Chat
+
+**Automatico** sceglie per ogni messaggio uno dei livelli dichiarati dal modello. Usa regole locali basate sul testo, sulla presenza di allegati e sul turno precedente. Il livello scelto compare sotto la risposta. Puoi sostituirlo con una scelta manuale. Le conversazioni già salvate conservano la loro impostazione.
+
 ## Prima installazione su Windows x64
 
-Servono una GPU NVIDIA Blackwell compatibile con Basalt 0.7.3 (SM 120), driver compatibili, CUDA 13 e cuBLAS nel `PATH`. Consulta i [requisiti del motore](https://github.com/jesdga95/basalt/blob/v0.7.3/docs/platforms.md). Prepara anche Python 3.12 x64 con `py.exe` e pip, .NET Framework 4.8, [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) e un primo [modello in formato Basalt](https://github.com/jesdga95/basalt/tree/v0.7.3/docs/models).
+Servono una GPU NVIDIA Blackwell compatibile con Basalt 0.10.0 (SM 120), driver compatibili, CUDA 13 e cuBLAS nel `PATH`. Consulta i [requisiti del motore](https://github.com/jesdga95/basalt/blob/v0.10.0/docs/platforms.md). Prepara anche Python 3.12 x64 con `py.exe` e pip, .NET Framework 4.8, [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) e un primo [modello in formato Basalt](https://github.com/jesdga95/basalt/tree/v0.10.0/docs/models).
 
 Apri PowerShell e sostituisci il percorso di esempio con quello del tuo modello.
 
@@ -22,7 +56,7 @@ Set-Location Caldera
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Install.ps1 -ModelPath "D:\Modelli\esempio.basalt"
 ~~~
 
-Lo script scarica Basalt 0.7.3 e il pacchetto WebView2 1.0.4402.50, controlla i due archivi con SHA-256, installa le dipendenze Python e compila la finestra desktop. Crea i collegamenti in Start e sul desktop. Il primo modello compare come `locale` e rimane nel percorso originale.
+Lo script scarica Basalt 0.10.0 e il pacchetto WebView2 1.0.4402.50, controlla i due archivi con SHA-256, installa le dipendenze Python e compila la finestra desktop. Crea i collegamenti in Start e sul desktop. Il primo modello compare come `locale` e rimane nel percorso originale.
 
 | Cartella | Contenuto |
 | --- | --- |

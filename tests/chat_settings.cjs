@@ -1,0 +1,105 @@
+// Run with Node, playwright-core and installed Edge. The network and model are simulated.
+const {chromium}=require('playwright-core')
+const assert=require('node:assert/strict')
+const fs=require('node:fs'),path=require('node:path')
+const source=fs.readFileSync(path.join(__dirname,'../app/chat-it.html'),'utf8')
+;(async()=>{
+ const b=await chromium.launch({channel:'msedge',headless:true,args:['--disable-gpu']})
+ try{
+  const page=await b.newPage({viewport:{width:1030,height:800}})
+  page.setDefaultTimeout(4500)
+  const errors=[],mutations=[],requests=[]
+  let auto=true,changes=[],failVoice=false
+  page.on('pageerror',e=>errors.push(e.message))
+  await page.route('**/*',async r=>{
+   const req=r.request(),url=new URL(req.url()),d=req.postDataJSON()||{}
+   const json=data=>r.fulfill({json:data})
+   if(url.host!=='127.0.0.1:8088')return r.abort()
+   if(url.pathname==='/web/marked.js')return r.fulfill({contentType:'application/javascript',body:'window.marked={Marked:class {use(){} parse(s){return s}}}'})
+   if(url.pathname==='/italiano')return r.fulfill({contentType:'text/html; charset=utf-8',body:source})
+   if(url.pathname==='/v1/models')return json({data:['A','B'].map(id=>({id,status:{value:'unloaded'},reasoning:{supported_efforts:['none','low','high']}}))})
+   if(url.pathname==='/italiano/memoria')return json({ram:31})
+   if(url.pathname==='/v1/chat/completions'){
+    requests.push(d)
+    if(d.response_format)return json({choices:[{message:{content:JSON.stringify({reply:'Proposta locale.',changes})},finish_reason:'stop'}]})
+    return r.fulfill({contentType:'text/event-stream',body:'data: {"choices":[{"delta":{"content":"OK"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'})
+   }
+   if(d.action==='harnesses')return json({opencode:true,claude:true,codex:true,pi:false})
+   if(d.action==='library')return json({rows:['A','B'].map(alias=>({key:'file'+alias,size:1,path:'PRIVATE_PATH',profiles:[{alias}],tuning:{auto}})),job:{}})
+   if(d.action==='catalog')return json({hw:{gpu:'TestGPU',vram:16*2**30,ram:64*2**30,disk:50*2**30,freeGpu:8*2**30,freeRam:32*2**30}})
+   if(d.action==='settings')return json({server:{host:'127.0.0.1',port:1234,model:'A',key:'PRIVATE_KEY'}})
+   if(d.action==='options')return json({models:['small','large-v3-turbo','cohere-transcribe-2.0'],model:'small',defaults:{model:'small',device:'auto',mode:'quality',language:'it',context:'PRIVATE_TERMS'},inputs:[],online:true})
+   if(['versions','modelCatalog','modelStatus'].includes(d.action))return json({rows:[],job:{}})
+   if(req.method()!=='POST')return r.abort()
+   mutations.push(d)
+   if(d.action==='activate'&&failVoice)return r.fulfill({status:400,json:{error:{message:'Registrazione attiva'}}})
+   if(d.action==='open')return json({directory:'test',project:'test',sessions:[],status:{}})
+   if(d.action==='tuneOriginal')auto=false
+   return json({model:d.model,device:d.device})
+  })
+  await page.goto('http://127.0.0.1:8088/italiano')
+  const $=s=>page.locator(s)
+  async function send(text,ids=[]){
+   changes=ids
+   await $('#prompt').fill(text)
+   await $('#send').click()
+   await page.waitForFunction(()=>!document.getElementById('prompt').disabled)
+   assert.deepEqual(errors,[])
+   return $('#messages .assistant').last()
+  }
+  await $('#guideStart').click()
+  assert.deepEqual(errors,[])
+  assert.match(await $('#prompt').inputValue(),/Configura Caldera/)
+  await send('Ciao')
+  assert.doesNotMatch(requests.at(-1).messages[0].content,/TestGPU/)
+  await send('Quali sono le funzioni di questo software?')
+  const sys=requests.at(-1).messages[0].content
+  for(const name of ['Caldera','TestGPU','Hugging Face','OpenCode','Dettatura','Server API'])assert.ok(sys.includes(name))
+  assert.doesNotMatch(sys,/PRIVATE_/)
+  const setup='Configura Caldera per la programmazione e attiva la ricerca web'
+  const ids=['code=B','effort=high','agent=claude','voice=large-v3-turbo','device=cpu','language=fr','quality=fast','auto:A=off']
+  let row=await send(setup,ids)
+  assert.equal(await row.locator('.change').count(),9)
+  assert.deepEqual(mutations,[])
+  await row.getByText('Annulla',{exact:true}).click()
+  assert.equal(mutations.length,0)
+  assert.equal(await $('#effort').inputValue(),'auto')
+  row=await send('Configura Caldera',['api=public'])
+  assert.equal(await row.locator('.apply').count(),0)
+  row=await send('Configura Caldera',['agent=pi'])
+  assert.equal(await row.locator('.apply').count(),0)
+  row=await send('Configura Caldera',['voice=cohere-transcribe-2.0','device=cuda'])
+  assert.equal(await row.locator('.apply').count(),0)
+  row=await send('Configura Caldera',['auto:A=off','effort=low'])
+  auto=false
+  await row.locator('.apply').click()
+  await row.getByText(/impostazioni sono cambiate/).waitFor()
+  assert.equal(mutations.length,0)
+  auto=true
+  row=await send(setup,ids)
+  await row.locator('.apply').click()
+  await page.waitForFunction(()=>document.body.classList.contains('oc'))
+  assert.deepEqual(mutations.map(m=>m.action),['activate','tuneOriginal','open'])
+  assert.equal(mutations[0].device,'cpu')
+  assert.equal(mutations[1].key,'fileA')
+  assert.equal(mutations[2].web,true)
+  assert.equal(await $('#ocModel').inputValue(),'B')
+  await $('#chatTab').click()
+  assert.equal(await $('#effort').inputValue(),'high')
+  assert.equal(await page.evaluate(()=>localStorage.getItem('caldera.codice.harness')),'claude')
+  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('caldera.voice.1')).language),'fr')
+  failVoice=true
+  row=await send('Imposta la dettatura e il ragionamento',['effort=low','voice=small'])
+  await row.locator('.apply').click()
+  await row.getByText(/Registrazione attiva/).waitFor()
+  assert.equal(await $('#effort').inputValue(),'high')
+  row=await send('Imposta ragionamento breve',['effort=low'])
+  await row.locator('.apply').waitFor()
+  await $('#new').click()
+  await $('#history .entry button').first().click()
+  await $('#messages .assistant').last().getByText(/Proposta non applicata/).waitFor()
+  assert.equal(await $('.apply').count(),0)
+  assert.deepEqual(errors,[])
+  console.log('OK: context, privacy, validation, cancel, stale, apply, web, partial failure, history')
+ }finally{await b.close()}
+})().catch(err=>{console.error(err);process.exitCode=1})

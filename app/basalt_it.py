@@ -1,4 +1,4 @@
-"""Piccola interfaccia locale per l'installazione Windows di Basalt 0.7.3."""
+"""Piccola interfaccia locale per l'installazione Windows di Basalt 0.10.0."""
 from pathlib import Path
 import os, sys, json, _thread, threading, time, subprocess, webbrowser, urllib.request, socket, ctypes
 root = Path(__file__).resolve().parent
@@ -52,8 +52,11 @@ def run():
     if (obs/'avformat-61.dll').is_file():
         os.environ['PATH'] += os.pathsep+str(obs)
     from serve import handler, server
-    import psutil, basalt_studio
+    import psutil, basalt_studio, caldera_voice
     import basalt_agent
+    from serve.engine.errors import EngineStartError
+    from caldera_tuning import tuned_engine, resources
+    server.ProcessEngine=tuned_engine(server.ProcessEngine,EngineStartError,resources)
     basalt_agent.PORT=port
     basalt_studio.init(port)
     original=handler.make_handler
@@ -76,6 +79,7 @@ def run():
                 self.end_headers()
                 self.wfile.write(body)
             def do_POST(self):
+                if self.path=='/italiano/voice':return caldera_voice.handle(self,addr)
                 if self.path=='/italiano/agent':return basalt_agent.handle(self)
                 if self.path=='/italiano/studio': return basalt_studio.handle(self)
                 if self.path!='/italiano/esci': return super().do_POST()
@@ -86,7 +90,7 @@ def run():
                 threading.Timer(.3,_thread.interrupt_main).start()
         return Local
     handler.make_handler=italian
-    sys.argv=['serve.server','--config',str(root/'chat.json'),'--engine-bin',str(root/'bin/basalt.exe')]
+    sys.argv=['serve.server','--config',str(basalt_studio.startup_config()),'--engine-bin',str(root/'bin/basalt.exe')]
     try:return server.main()
     finally:basalt_agent.AGENT.close()
 
